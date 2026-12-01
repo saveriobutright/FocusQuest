@@ -19,7 +19,9 @@ Captured in the Android app using an emulator with simulated GPS and acceleromet
 
 ## Try the Android build
 
-Open [Flutter CI](https://github.com/saveriobutright/FocusQuest/actions/workflows/flutter-ci.yml), choose a recent successful run on `main`, and download **focusquest-android-apk** from **Artifacts**. Extract `app-debug.apk` and install it on an Android device or emulator. GitHub requires sign-in for artifact downloads and retains this debug build for 30 days.
+[Download the Android debug APK](https://github.com/saveriobutright/FocusQuest/releases/download/v1.0.0/app-debug.apk) from the public [v1.0.0 release](https://github.com/saveriobutright/FocusQuest/releases/tag/v1.0.0). Install `app-debug.apk` on an Android device or emulator.
+
+For builds from newer commits, see the `focusquest-android-apk` artifact in recent successful [Flutter CI runs](https://github.com/saveriobutright/FocusQuest/actions/workflows/flutter-ci.yml).
 
 ## Try the bonus on an emulator
 
