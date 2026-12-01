@@ -49,10 +49,94 @@ jobs:
           flutter config --jdk-dir "$JAVA_HOME"
           flutter build apk --debug
 
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: focusquest-android-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Allow the Android emulator to use hardware acceleration
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
+
+      - name: Write the capture script
+        run: |
+          cat > "$RUNNER_TEMP/capture-focusquest.py" <<'PY'
+          import re
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          
+          
+          def adb(*args, **kwargs):
+              return subprocess.run(["adb", *args], check=True, **kwargs)
+          
+          
+          def find_node(label):
+              deadline = time.monotonic() + 38
+              last_screen = ""
+              while time.monotonic() < deadline:
+                  dump = subprocess.run(
+                      ["adb", "shell", "uiautomator", "dump", "/sdcard/focusquest.xml"],
+                      capture_output=True,
+                  )
+                  if dump.returncode == 0:
+                      try:
+                          xml = adb("shell", "cat", "/sdcard/focusquest.xml", capture_output=True).stdout
+                          nodes = list(ET.fromstring(xml).iter("node"))
+                          last_screen = " / ".join(
+                              attr for node in nodes for attr in (node.get("text"), node.get("content-desc")) if attr
+                          )
+                          for node in nodes:
+                              if any(label in (node.get(key) or "") for key in ("text", "content-desc")):
+                                  return node
+                      except ET.ParseError:
+                          pass
+                  time.sleep(0.7)
+              raise RuntimeError(f"Could not find {label!r}. Last visible screen: {last_screen}")
+          
+          
+          def screenshot(name):
+              with (media / f"{name}.png").open("wb") as file:
+                  adb("exec-out", "screencap", "-p", stdout=file)
+          
+          
+          media = Path("/tmp/focusquest-media")
+          media.mkdir(exist_ok=True)
+          adb("shell", "wm", "size", "720x1280")
+          adb("shell", "wm", "density", "280")
+          adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+          adb("shell", "cmd", "location", "set-location-enabled", "true")
+          adb("install", "-g", "build/app/outputs/flutter-apk/app-debug.apk")
+          adb("emu", "sensor", "set", "acceleration", "0:0:9.81")
+          adb("emu", "geo", "fix", "16.2251", "39.3660")
+          adb("shell", "am", "start", "-n", "com.saveriopolito.focusquest/.MainActivity")
+          
+          start = find_node("INIZIA MISSIONE")
+          screenshot("dashboard")
+          x1, y1, x2, y2 = map(int, re.findall(r"\d+", start.get("bounds")))
+          adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+          find_node("TERMINA MISSIONE")
+          time.sleep(2)
+          screenshot("session")
+          
+          recorder = subprocess.Popen(
+              ["adb", "shell", "screenrecord", "--size", "432x768", "--bit-rate", "700000",
+               "--time-limit", "15", "/sdcard/focusquest-face-down.mp4"]
+          )
+          time.sleep(1)
+          adb("emu", "sensor", "set", "acceleration", "0:0:-9.81")
+          find_node("Bonus XP Attivo")
+          time.sleep(0.65)
+          screenshot("face-down")
+          if recorder.wait(timeout=23) != 0:
+              raise RuntimeError("Android screen recording failed")
+          adb("pull", "/sdcard/focusquest-face-down.mp4", str(media / "focusquest-face-down.mp4"))
+          PY
 
       - name: Capture the Android demo
         uses: reactivecircus/android-emulator-runner@v2
@@ -61,80 +145,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: |
-            python3 - <<'PY'
-            import re
-            import subprocess
-            import time
-            import xml.etree.ElementTree as ET
-            from pathlib import Path
-            
-            
-            def adb(*args, **kwargs):
-                return subprocess.run(["adb", *args], check=True, **kwargs)
-            
-            
-            def find_node(label):
-                deadline = time.monotonic() + 38
-                last_screen = ""
-                while time.monotonic() < deadline:
-                    dump = subprocess.run(
-                        ["adb", "shell", "uiautomator", "dump", "/sdcard/focusquest.xml"],
-                        capture_output=True,
-                    )
-                    if dump.returncode == 0:
-                        try:
-                            xml = adb("shell", "cat", "/sdcard/focusquest.xml", capture_output=True).stdout
-                            nodes = list(ET.fromstring(xml).iter("node"))
-                            last_screen = " / ".join(
-                                attr for node in nodes for attr in (node.get("text"), node.get("content-desc")) if attr
-                            )
-                            for node in nodes:
-                                if any(label in (node.get(key) or "") for key in ("text", "content-desc")):
-                                    return node
-                        except ET.ParseError:
-                            pass
-                    time.sleep(0.7)
-                raise RuntimeError(f"Could not find {label!r}. Last visible screen: {last_screen}")
-            
-            
-            def screenshot(name):
-                with (media / f"{name}.png").open("wb") as file:
-                    adb("exec-out", "screencap", "-p", stdout=file)
-            
-            
-            media = Path("/tmp/focusquest-media")
-            media.mkdir(exist_ok=True)
-            adb("shell", "wm", "size", "720x1280")
-            adb("shell", "wm", "density", "280")
-            adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
-            adb("shell", "cmd", "location", "set-location-enabled", "true")
-            adb("install", "-g", "build/app/outputs/flutter-apk/app-debug.apk")
-            adb("emu", "sensor", "set", "acceleration", "0:0:9.81")
-            adb("emu", "geo", "fix", "16.2251", "39.3660")
-            adb("shell", "am", "start", "-n", "com.saveriopolito.focusquest/.MainActivity")
-            
-            start = find_node("INIZIA MISSIONE")
-            screenshot("dashboard")
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", start.get("bounds")))
-            adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-            find_node("TERMINA MISSIONE")
-            time.sleep(2)
-            screenshot("session")
-            
-            recorder = subprocess.Popen(
-                ["adb", "shell", "screenrecord", "--size", "432x768", "--bit-rate", "700000",
-                 "--time-limit", "15", "/sdcard/focusquest-face-down.mp4"]
-            )
-            time.sleep(1)
-            adb("emu", "sensor", "set", "acceleration", "0:0:-9.81")
-            find_node("Bonus XP Attivo")
-            time.sleep(0.65)
-            screenshot("face-down")
-            if recorder.wait(timeout=23) != 0:
-                raise RuntimeError("Android screen recording failed")
-            adb("pull", "/sdcard/focusquest-face-down.mp4", str(media / "focusquest-face-down.mp4"))
-            PY
+          script: python3 "$RUNNER_TEMP/capture-focusquest.py"
 
       - name: Encode verified Android screenshots
         run: |
@@ -145,8 +156,6 @@ jobs:
       - name: Upload Android demo artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: focusquest-android-demo
-          path: |
-            build/app/outputs/flutter-apk/app-debug.apk
-            /tmp/focusquest-media/focusquest-face-down.mp4
+          name: focusquest-face-down-demo
+          path: /tmp/focusquest-media/focusquest-face-down.mp4
           retention-days: 30
