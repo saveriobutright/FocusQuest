@@ -16,8 +16,10 @@ class UserNotifier extends AsyncNotifier<UserModel>{
 
   @override
   Future<UserModel> build() async {
+    ref.onDispose(() => _studyTimer?.cancel());
+
     //getUser
-    final userData = await DatabaseHelper.instance.getUserData();
+    final userData = await ref.read(databaseHelperProvider).getUserData();
 
     //default user
     if(userData != null){
@@ -37,7 +39,7 @@ class UserNotifier extends AsyncNotifier<UserModel>{
 
     state = AsyncData(currentUser.copyWith(name: newName));
 
-    final db = await DatabaseHelper.instance.database;
+    final db = await ref.read(databaseHelperProvider).database;
     await db.update('user', {'name': newName}, where: 'id = ?', whereArgs: [1]);
   }
 
@@ -47,7 +49,7 @@ class UserNotifier extends AsyncNotifier<UserModel>{
 
     state = AsyncData(currentUser.copyWith(avatar: avatarName));
 
-    final db = await DatabaseHelper.instance.database;
+    final db = await ref.read(databaseHelperProvider).database;
     await db.update('user', {'avatar': avatarName}, where: 'id = ?', whereArgs: [1]);
   }
 
@@ -82,7 +84,7 @@ class UserNotifier extends AsyncNotifier<UserModel>{
       state = AsyncData(currentUser.copyWith(goalLevel5Reached: true));
 
       //save achievement to db
-      await DatabaseHelper.instance.updateGoalStatus('goalLevel5Reached', true);
+      await ref.read(databaseHelperProvider).updateGoalStatus('goalLevel5Reached', true);
 
       //xp prize
       addXp(100);
@@ -90,7 +92,7 @@ class UserNotifier extends AsyncNotifier<UserModel>{
 
     else if(goalType == 'ritual' && !currentUser.goalRitualUsed){
       state = AsyncData(currentUser.copyWith(goalRitualUsed: true));
-      await DatabaseHelper.instance.updateGoalStatus('goalRitualUsed', true);
+      await ref.read(databaseHelperProvider).updateGoalStatus('goalRitualUsed', true);
       await addXp(50);
     }
   }
@@ -125,12 +127,16 @@ class UserNotifier extends AsyncNotifier<UserModel>{
     );
 
     //db update
-    await DatabaseHelper.instance.updateUser(newLevel, newXp);
+    await ref.read(databaseHelperProvider).updateUser(newLevel, newXp);
 
     //update interface
     state = AsyncData(updatedUser);
   }
 }
+
+final databaseHelperProvider = Provider<DatabaseHelper>((ref) {
+  return DatabaseHelper.instance;
+});
 
 //exposed provider
 final userProvider = AsyncNotifierProvider<UserNotifier, UserModel>(() {
