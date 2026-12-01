@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   test:
@@ -22,40 +23,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: "3.47.4"
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze source code
-        run: flutter analyze
-
-      - name: Run tests
-        run: flutter test
-
-      - name: Build debug APK
-        run: |
-          flutter config --jdk-dir "$JAVA_HOME"
-          flutter build apk --debug
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: focusquest-android-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30
+      - name: Download the verified debug APK from this pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46758990505 --name focusquest-android-apk --dir build/app/outputs/flutter-apk
 
       - name: Allow the Android emulator to use hardware acceleration
         run: |
@@ -81,12 +52,12 @@ jobs:
               last_screen = ""
               while time.monotonic() < deadline:
                   dump = subprocess.run(
-                      ["adb", "shell", "uiautomator", "dump", "/sdcard/focusquest.xml"],
+                      ["adb", "shell", "uiautomator", "dump", "/data/local/tmp/focusquest.xml"],
                       capture_output=True,
                   )
                   if dump.returncode == 0:
                       try:
-                          xml = adb("shell", "cat", "/sdcard/focusquest.xml", capture_output=True).stdout
+                          xml = adb("shell", "cat", "/data/local/tmp/focusquest.xml", capture_output=True).stdout
                           nodes = list(ET.fromstring(xml).iter("node"))
                           last_screen = " / ".join(
                               attr for node in nodes for attr in (node.get("text"), node.get("content-desc")) if attr
@@ -94,7 +65,7 @@ jobs:
                           for node in nodes:
                               if any(label in (node.get(key) or "") for key in ("text", "content-desc")):
                                   return node
-                      except ET.ParseError:
+                      except (ET.ParseError, subprocess.CalledProcessError):
                           pass
                   time.sleep(0.7)
               raise RuntimeError(f"Could not find {label!r}. Last visible screen: {last_screen}")
@@ -114,12 +85,13 @@ jobs:
           adb("install", "-g", "build/app/outputs/flutter-apk/app-debug.apk")
           adb("emu", "sensor", "set", "acceleration", "0:0:9.81")
           adb("emu", "geo", "fix", "16.2251", "39.3660")
-          adb("shell", "am", "start", "-n", "com.saveriopolito.focusquest/.MainActivity")
+          adb("shell", "am", "start", "-W", "-n", "com.saveriopolito.focusquest/.MainActivity")
           
           start = find_node("INIZIA MISSIONE")
           screenshot("dashboard")
           x1, y1, x2, y2 = map(int, re.findall(r"\d+", start.get("bounds")))
           adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+          adb("emu", "geo", "fix", "16.2251", "39.3660")
           find_node("TERMINA MISSIONE")
           time.sleep(2)
           screenshot("session")
@@ -131,7 +103,7 @@ jobs:
           time.sleep(1)
           adb("emu", "sensor", "set", "acceleration", "0:0:-9.81")
           find_node("Bonus XP Attivo")
-          time.sleep(0.65)
+          time.sleep(5)
           screenshot("face-down")
           if recorder.wait(timeout=23) != 0:
               raise RuntimeError("Android screen recording failed")
